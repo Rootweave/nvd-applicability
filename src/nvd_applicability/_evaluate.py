@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
@@ -252,22 +253,29 @@ def _plain(value: str) -> str:
     return value.replace("\\", "").lower()
 
 
-def _criteria_products(record: Mapping[str, Any]) -> set[tuple[str, str, str]] | None:
-    """The (part, vendor, product) of a record's vulnerable criteria, unquoted and lowercased, read from the strings
-    without parsing; None if one has an ANY, NA or wildcard part, vendor or product (then the record is evaluated)."""
+# The first three fields of a formatted string: runs of unquoted characters, quoted colons included (Perl modules:
+# "archive\:\:tar_project:archive\:\:tar").
+_FIRST_FIELDS = re.compile(r"cpe:2\.3:((?:[^:\\]|\\.)*):((?:[^:\\]|\\.)*):((?:[^:\\]|\\.)*):")
+
+
+def _criteria_products(configurations: Sequence[Mapping[str, Any]]) -> set[tuple[str, str, str]] | None:
+    """The (part, vendor, product) of the vulnerable criteria, unquoted and lowercased, read from the strings without
+    parsing them; None if one has an ANY, NA or wildcard part, vendor or product, or anything is not as expected
+    (then the record is evaluated in full, which also reports malformed records)."""
     products: set[tuple[str, str, str]] = set()
-    for configuration in record.get("configurations", []) or []:
-        for node in configuration.get("nodes", []) or []:
-            for m in node.get("cpeMatch", []) or []:
-                if not isinstance(m, Mapping) or m.get("vulnerable") is not True:
+    for configuration in configurations:
+        for node in configuration["nodes"]:
+            for m in node["cpeMatch"]:
+                if not isinstance(m, Mapping) or not isinstance(m.get("vulnerable", False), bool):
+                    return None
+                if m.get("vulnerable") is not True:
                     continue
                 criteria = m.get("criteria")
-                if not isinstance(criteria, str) or not criteria.startswith("cpe:2.3:"):
+                found = _FIRST_FIELDS.match(criteria) if isinstance(criteria, str) else None
+                if found is None:
                     return None
-                fields = criteria[8:].split(":", 3)  # part, vendor and product have no quoted colons in practice
-                if len(fields) < 4 or any(
-                    f in ("*", "-") or "?" in f or "*" in f.replace("\\*", "") for f in fields[:3]
-                ):
+                fields = found.groups()
+                if any(f in ("", "*", "-") or _has_wildcards(f) for f in fields):
                     return None
                 products.add((_plain(fields[0]), _plain(fields[1]), _plain(fields[2])))
     return products
@@ -294,7 +302,8 @@ def scan(
         if not isinstance(record, Mapping):
             raise ConfigurationError(f"a CVE record is an object: {record!r}")
         cve = record["cve"] if isinstance(record.get("cve"), Mapping) else record
-        wanted = _criteria_products(cve)
+        # Records that are skipped have their structure checked, but their criteria are not parsed.
+        wanted = _criteria_products(_configurations(cve))
         if wanted is not None and not available.unspecific and not (wanted & products):
             continue
         for found in _vulnerable(cve, available, require_platforms, match):

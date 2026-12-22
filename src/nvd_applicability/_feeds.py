@@ -12,11 +12,12 @@ from ._evaluate import ConfigurationError
 
 
 def read_feed(path: str | Path) -> Iterator[dict[str, Any]]:
-    """The CVE objects of an NVD CVE JSON 2.0 feed file (nvdcve-2.0-*.json or .json.gz) or a saved CVE API 2.0
-    response: the "cve" of each item of its "vulnerabilities" list."""
+    """The CVE objects of an NVD CVE JSON 2.0 feed file (nvdcve-2.0-*.json or .json.gz; gzip is detected by its
+    content) or a saved CVE API 2.0 response: the "cve" of each item of its "vulnerabilities" list."""
     path = Path(path)
-    opener = gzip.open if path.suffix == ".gz" else open
-    with opener(path, "rt", encoding="utf-8") as f:
+    with open(path, "rb") as raw:
+        gzipped = raw.read(2) == b"\x1f\x8b"
+    with gzip.open(path, "rt", encoding="utf-8") if gzipped else open(path, encoding="utf-8") as f:
         data = json.load(f)
     if not isinstance(data, dict) or not isinstance(data.get("vulnerabilities"), list):
         raise ConfigurationError(f"{path}: not an NVD CVE feed or API response (no 'vulnerabilities' list)")

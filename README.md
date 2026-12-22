@@ -65,7 +65,9 @@ them:
 python -m nvd_applicability --inventory inventory.txt nvdcve-2.0-*.json.gz
 ```
 
-It prints one tab-separated line per match (CVE id, CPE name, criteria);
+It prints one tab-separated line per match (CVE id, CPE name, criteria) and
+exits with 0 whether or not anything matched (2 for an unreadable or invalid
+input; the inventory file may have comments starting with `#`);
 `--ignore-platforms` and `--overlap` select `require_platforms=False` and
 `match="overlap"`. In Python: `scan(read_feed(path), inventory)`. All feeds
 from 2002 to 2026 take about a minute, most of it reading JSON.

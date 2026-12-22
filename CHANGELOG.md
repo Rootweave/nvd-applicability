@@ -7,7 +7,9 @@ All notable changes to this project are documented here. The project follows
 
 - `scan(records, inventory)` for many CVE records with the inventory indexed
   once, `read_feed(path)` for NVD JSON 2.0 feed files, and
-  `python -m nvd_applicability --inventory FILE FEED...`.
+  `python -m nvd_applicability --inventory FILE FEED...`. Reviewed before
+  release: quoted colons in vendor and product names (Perl modules), checks of
+  record structure in `scan`, CLI error handling.
 
 ## 0.1.0 - 2026-12-22
 
