@@ -1,4 +1,5 @@
-"""Compares vulnerable_names(..., require_platforms=False) with the NVD CVE API's own answer for cpeName queries.
+"""Compares vulnerable_names(..., require_platforms=False, match="overlap") with the NVD CVE API answers
+for cpeName queries (isVulnerable).
 
 Usage: uv run python -I scripts/compare_cpename_api.py FEEDS_DIR ANSWERS_JSONL
 FEEDS_DIR has the NVD JSON 2.0 CVE feeds (nvdcve-2.0-YYYY.json.gz, https://nvd.nist.gov/vuln/data-feeds);
@@ -37,7 +38,9 @@ examples = []
 for o in oracle:
     name = o["name"]
     candidates = set(by_product[tuple(name.split(":")[3:5])])
-    ours = {cid for cid in candidates if nvd.is_affected(records[cid], [name], require_platforms=False)}
+    ours = {
+        cid for cid in candidates if nvd.is_affected(records[cid], [name], require_platforms=False, match="overlap")
+    }
     theirs = set(o["cves"]) & set(records)  # CVEs in the feeds we have
     missing_in_feeds = set(o["cves"]) - set(records)
     if ours == theirs:

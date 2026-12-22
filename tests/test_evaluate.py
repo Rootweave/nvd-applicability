@@ -133,3 +133,18 @@ def test_large_inventory_is_fast() -> None:
     start = time.perf_counter()
     assert len(nvd.vulnerable_names(record, inventory)) == 500
     assert time.perf_counter() - start < 5
+
+
+def test_overlap_matching_as_the_nvd_api_answers() -> None:
+    # CVE-2014-3201: Chrome on Android up to 38.0.2125.101. NVD's match list (superset) has no Chrome name with
+    # target_sw ANY, but its API returns the CVE for cpe:2.3:a:google:chrome:22.0.1229.0:*:*:*:*:*:*:*.
+    record = {"configurations": [{"nodes": [{"operator": "OR", "cpeMatch": [
+        {"vulnerable": True, "criteria": "cpe:2.3:a:google:chrome:*:*:*:*:*:android:*:*",
+         "versionEndIncluding": "38.0.2125.101"}]}]}]}  # fmt: skip
+    name = "cpe:2.3:a:google:chrome:22.0.1229.0:*:*:*:*:*:*:*"
+    assert not nvd.is_affected(record, [name])
+    assert nvd.is_affected(record, [name], match="overlap")
+    assert not nvd.is_affected(record, ["cpe:2.3:a:google:chrome:22.0.1229.0:*:*:*:*:ios:*:*"], match="overlap")
+    assert nvd.is_affected(record, ["cpe:2.3:a:google:*:*:*:*:*:*:*:*:*"], match="overlap")
+    with pytest.raises(ValueError):
+        nvd.is_affected(record, [name], match="nope")

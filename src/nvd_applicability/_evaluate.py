@@ -30,23 +30,34 @@ def _wfn(name: str | WFN) -> WFN:
     raise TypeError(f"a CPE name is a string or a cpe_nistir.WFN, not {type(name).__name__}")
 
 
-def match_criterion(cpe_match: Mapping[str, Any], name: str | WFN) -> bool:
-    """Whether a CPE name matches a cpeMatch: its criteria is a superset of the name (NIST IR 7696) and, if the
-    cpeMatch has version bounds, the name's version is inside them. A version of NA ("-") is below every version, as
-    in NVD's data; a version of ANY is inside no range."""
+def match_criterion(cpe_match: Mapping[str, Any], name: str | WFN, *, match: str = "superset") -> bool:
+    """Whether a CPE name matches a cpeMatch.
+
+    With match="superset" (the default), the criteria is a superset of the name (NIST IR 7696) and, if the cpeMatch
+    has version bounds, the name's version is inside them: how NVD expands its match criteria into dictionary
+    names. A version of NA ("-") is below every version, as in NVD's data; a version of ANY is inside no range.
+
+    With match="overlap", the criteria and the name only must not be disjoint (an ANY attribute of the name matches
+    any value of the criteria; a version of ANY is inside every range): how the NVD CVE API answers cpeName queries.
+    """
+    if match not in ("superset", "overlap"):
+        raise ValueError(f"match is 'superset' or 'overlap', not {match!r}")
     if not isinstance(cpe_match, Mapping):
         raise ConfigurationError(f"a cpeMatch is an object: {cpe_match!r}")
     criteria = cpe_match.get("criteria")
     if not isinstance(criteria, str):
         raise ConfigurationError(f"a cpeMatch has a criteria string: {cpe_match!r}")
     target = _wfn(name)
-    if not cpe_nistir.is_superset(_parse(criteria), target):
+    source = _parse(criteria)
+    if match == "superset" and not cpe_nistir.is_superset(source, target):
+        return False
+    if match == "overlap" and cpe_nistir.is_disjoint(source, target):
         return False
     if not has_range(cpe_match):
         return True
     version = target.version
     if version is ANY:
-        return False
+        return match == "overlap"
     return in_range("" if version is NA else str(version), cpe_match)
 
 
@@ -90,14 +101,22 @@ class _Inventory:
     def __init__(self, names: list[tuple[str, WFN]]) -> None:
         self.names = names
         self.index: dict[tuple[object, ...], list[tuple[str, WFN]]] = {}
+        # Names whose own part, vendor or product is ANY or a wildcard: they overlap criteria of any product.
+        self.unspecific: list[tuple[str, WFN]] = []
         for text, w in names:
             self.index.setdefault(_product_key(w), []).append((text, w))
+            if _unspecific(w):
+                self.unspecific.append((text, w))
 
-    def candidates(self, criteria: WFN) -> list[tuple[str, WFN]]:
-        values = (criteria.part, criteria.vendor, criteria.product)
-        if any(v is ANY or (isinstance(v, str) and _has_wildcards(v)) for v in values):
+    def candidates(self, criteria: WFN, match: str) -> list[tuple[str, WFN]]:
+        if _unspecific(criteria):
             return self.names
-        return self.index.get(_product_key(criteria), [])
+        bucket = self.index.get(_product_key(criteria), [])
+        return bucket + self.unspecific if match == "overlap" else bucket
+
+
+def _unspecific(w: WFN) -> bool:
+    return any(v is ANY or (isinstance(v, str) and _has_wildcards(v)) for v in (w.part, w.vendor, w.product))
 
 
 def _has_wildcards(value: str) -> bool:
@@ -123,7 +142,9 @@ def _flag(obj: Mapping[str, Any], key: str) -> bool:
     return value
 
 
-def _node(node: Mapping[str, Any], inventory: _Inventory) -> tuple[bool, list[tuple[str, Mapping[str, Any]]]]:
+def _node(
+    node: Mapping[str, Any], inventory: _Inventory, match: str
+) -> tuple[bool, list[tuple[str, Mapping[str, Any]]]]:
     """Whether a node is satisfied, and the (name, cpeMatch) pairs of its vulnerable matches."""
     matches = node["cpeMatch"]
     operator = node.get("operator", "OR")
@@ -137,7 +158,9 @@ def _node(node: Mapping[str, Any], inventory: _Inventory) -> tuple[bool, list[tu
         criteria = m.get("criteria")
         if not isinstance(criteria, str):
             raise ConfigurationError(f"a cpeMatch has a criteria string: {m!r}")
-        names = [text for text, w in inventory.candidates(_parse(criteria)) if match_criterion(m, w)]
+        names = [
+            text for text, w in inventory.candidates(_parse(criteria), match) if match_criterion(m, w, match=match)
+        ]
         satisfied.append(bool(names))
         if _flag(m, "vulnerable"):
             found += [(n, m) for n in names]
@@ -152,6 +175,7 @@ def vulnerable_names(
     inventory: Iterable[str | WFN],
     *,
     require_platforms: bool = True,
+    match: str = "superset",
 ) -> list[Match]:
     """The inventory names that a CVE record makes vulnerable.
 
@@ -162,8 +186,11 @@ def vulnerable_names(
 
     With require_platforms=False, the other nodes of a configuration ("running on/with" platforms, cpeMatch with
     "vulnerable": false) are not required: a name is reported if it matches any vulnerable cpeMatch. This is what
-    the NVD CVE API answers for a cpeName query (isVulnerable), which knows no platform.
+    the NVD CVE API answers for a cpeName query (isVulnerable), which knows no platform. match is passed to
+    match_criterion: "overlap" with require_platforms=False is what the API answers.
     """
+    if match not in ("superset", "overlap"):
+        raise ValueError(f"match is 'superset' or 'overlap', not {match!r}")
     if isinstance(inventory, (str, WFN)):
         raise TypeError("inventory is an iterable of CPE names, not a single name")
     names: list[tuple[str, WFN]] = []
@@ -177,7 +204,7 @@ def vulnerable_names(
         operator = configuration.get("operator", "OR")
         if operator not in ("AND", "OR"):
             raise ConfigurationError(f"a configuration operator is AND or OR, not {operator!r}")
-        evaluated = [_node(node, available) for node in configuration["nodes"]]
+        evaluated = [_node(node, available, match) for node in configuration["nodes"]]
         if _flag(configuration, "negate"):
             continue  # a negated configuration describes what is not affected: it makes no name vulnerable
         if require_platforms:
@@ -202,6 +229,7 @@ def is_affected(
     inventory: Iterable[str | WFN],
     *,
     require_platforms: bool = True,
+    match: str = "superset",
 ) -> bool:
     """Whether a CVE record makes any inventory name vulnerable (see vulnerable_names)."""
-    return bool(vulnerable_names(record, inventory, require_platforms=require_platforms))
+    return bool(vulnerable_names(record, inventory, require_platforms=require_platforms, match=match))

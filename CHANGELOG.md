@@ -3,11 +3,12 @@
 All notable changes to this project are documented here. The project follows
 [Semantic Versioning](https://semver.org/).
 
-## 0.1.0 - unreleased
+## 0.1.0 - 2026-12-22
 
 First release.
 
-- `vulnerable_names`, `is_affected` (with `require_platforms`), `match_criterion`.
+- `vulnerable_names`, `is_affected` (with `require_platforms` and `match`:
+  `"superset"` as NVD's match lists, `"overlap"` as NVD's API), `match_criterion`.
 - The version order of NVD's ranges: `compare_versions`, `version_key`,
   `in_range`, `has_range`, measured against NVD's CPE Match feed.
 - Reviewed before release: an NA version is the lowest version (as in NVD's

@@ -17,9 +17,9 @@ dictionary names NVD considers matching.
   lists, this library puts 99.988% in range) and precision 99.65% (of the names
   it puts in range, NVD lists 99.65%); most of the remainder is a gap in
   NVD's own lists ([details](#how-the-version-order-was-measured)).
-- With `require_platforms=False`, gives the same CVEs as NVD's own API
-  (`cpeName` with `isVulnerable`) for the sampled names
-  ([details](#comparison-with-nvds-api)).
+- With `require_platforms=False, match="overlap"`, gives the same CVEs as
+  NVD's own API (`cpeName` with `isVulnerable`) for 163 of 164 sampled CPE
+  names ([details](#comparison-with-nvds-api)).
 - CPE names in formatted string (`cpe:2.3:...`) or URI form, matched with
   [cpe-nistir](https://pypi.org/project/cpe-nistir/) (NIST IR 7695/7696).
 - Typed, Python 3.11 to 3.15; one dependency (cpe-nistir).
@@ -59,15 +59,16 @@ True
 
 ## API
 
-- `vulnerable_names(record, inventory, *, require_platforms=True) -> list[Match]`:
+- `vulnerable_names(record, inventory, *, require_platforms=True, match="superset") -> list[Match]`:
   the inventory names that the CVE makes vulnerable. `record` is a CVE object
   (with `configurations`), an item of the API's `vulnerabilities` list
   (`{"cve": {...}}`) or a list of configurations. `inventory` is an iterable
   of CPE names (strings or `cpe_nistir.WFN`). `Match` has the `name`, the
   `criteria` and `match_criteria_id` of the vulnerable cpeMatch, and the index
   of the `configuration`.
-- `is_affected(record, inventory, *, require_platforms=True) -> bool`.
-- `match_criterion(cpe_match, name) -> bool`: one cpeMatch against one name.
+- `is_affected(record, inventory, *, require_platforms=True, match="superset") -> bool`.
+- `match_criterion(cpe_match, name, *, match="superset") -> bool`: one cpeMatch
+  against one name.
 - `compare_versions(a, b) -> -1 | 0 | 1`, `version_key(version)`,
   `in_range(version, cpe_match)`, `has_range(cpe_match)`: the version order.
 - `ConfigurationError` (a `ValueError`) for records without the structure of
@@ -91,6 +92,15 @@ True
 - `require_platforms=False` ignores the platform nodes: a name is vulnerable
   if it matches any vulnerable cpeMatch. That is what NVD's API answers for a
   `cpeName` query, which knows no platform.
+- `match="superset"` (the default) is how NVD expands its match criteria into
+  dictionary names: the criteria must be a superset of the name.
+  `match="overlap"` only requires that they are not disjoint, which is how NVD's
+  API answers `cpeName` queries: the name
+  `cpe:2.3:a:google:chrome:22.0.1229.0:*:*:*:*:*:*:*` (any target software)
+  then matches the criterion for Chrome on Android, and a name with an ANY
+  version is inside every range. In NVD's match lists, a name with ANY where
+  the criterion has a value is never listed (0 of 556,341 such names in
+  range).
 
 ## The version order
 
@@ -139,10 +149,15 @@ lists too, are not candidates.)
 
 ## Comparison with NVD's API
 
-[`scripts/compare_cpename_api.py`](scripts/compare_cpename_api.py) asks the
-NVD CVE API which CVEs make a CPE name vulnerable (`cpeName` with
-`isVulnerable`) and compares that with `vulnerable_names(...,
-require_platforms=False)` over all CVE records of the JSON 2.0 feeds.
+[`scripts/compare_cpename_api.py`](scripts/compare_cpename_api.py) compares
+`vulnerable_names(..., require_platforms=False, match="overlap")`, over all CVE
+records of the JSON 2.0 feeds (2002 to 2026), with the CVEs that the NVD CVE
+API returns for `cpeName` with `isVulnerable` (asked on 2026-12-22). The 164
+names are 99 names from the vulnerable criteria of 2025 CVEs, 50 random
+dictionary names and 15 names with an NA version (`-`) from upper-bound-only
+ranges; 157 of them have at least one CVE. For 163 the sets of CVEs are identical; the exception is
+`cpe:2.3:o:cisco:nx-os:7.3\(7\)n1\(1a\)`, which NVD places below
+`7.3.2d1` (CVE-2018-0330).
 
 ## Performance
 
