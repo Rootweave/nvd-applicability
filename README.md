@@ -177,7 +177,10 @@ names are 99 names from the vulnerable criteria of 2025 CVEs, 50 random
 dictionary names and 15 names with an NA version (`-`) from upper-bound-only
 ranges; 157 of them have at least one CVE. For 163 the sets of CVEs are identical; the exception is
 `cpe:2.3:o:cisco:nx-os:7.3\(7\)n1\(1a\)`, which NVD places below
-`7.3.2d1` (CVE-2018-0330).
+`7.3.2d1` (CVE-2018-0330). The API's answers are in
+[`benchmarks/nvd_api_answers_2026-12-22.jsonl`](benchmarks/nvd_api_answers_2026-12-22.jsonl)
+(NVD data is in the public domain); `scripts/remeasure.sh DIR` downloads
+current feeds and repeats both measurements.
 
 ## Performance
 
