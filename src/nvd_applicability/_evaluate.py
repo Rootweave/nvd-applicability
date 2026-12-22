@@ -32,8 +32,10 @@ def _wfn(name: str | WFN) -> WFN:
 
 def match_criterion(cpe_match: Mapping[str, Any], name: str | WFN) -> bool:
     """Whether a CPE name matches a cpeMatch: its criteria is a superset of the name (NIST IR 7696) and, if the
-    cpeMatch has version bounds, the name's version is inside them. A name whose version is ANY or NA is not inside
-    any range."""
+    cpeMatch has version bounds, the name's version is inside them. A version of NA ("-") is below every version, as
+    in NVD's data; a version of ANY is inside no range."""
+    if not isinstance(cpe_match, Mapping):
+        raise ConfigurationError(f"a cpeMatch is an object: {cpe_match!r}")
     criteria = cpe_match.get("criteria")
     if not isinstance(criteria, str):
         raise ConfigurationError(f"a cpeMatch has a criteria string: {cpe_match!r}")
@@ -43,10 +45,9 @@ def match_criterion(cpe_match: Mapping[str, Any], name: str | WFN) -> bool:
     if not has_range(cpe_match):
         return True
     version = target.version
-    if version is ANY or version is NA:
+    if version is ANY:
         return False
-    assert isinstance(version, str)
-    return in_range(version, cpe_match)
+    return in_range("" if version is NA else str(version), cpe_match)
 
 
 @dataclass(frozen=True)
@@ -63,6 +64,8 @@ def _configurations(record: Mapping[str, Any] | Sequence[Mapping[str, Any]]) -> 
     if isinstance(record, Mapping):
         if "cve" in record and isinstance(record["cve"], Mapping):
             record = record["cve"]
+        if "configurations" not in record and "vulnerabilities" in record:
+            raise ConfigurationError("pass one CVE (an item of 'vulnerabilities'), not the whole API response or feed")
         configurations = record.get("configurations", [])
     else:
         configurations = record
@@ -81,9 +84,46 @@ def _is_list(value: object) -> bool:
     return isinstance(value, Sequence) and not isinstance(value, (str, bytes))
 
 
-def _node(
-    node: Mapping[str, Any], inventory: Sequence[tuple[str, WFN]]
-) -> tuple[bool, list[tuple[str, Mapping[str, Any]]]]:
+class _Inventory:
+    """Inventory names indexed by (part, vendor, product), lowercased, for criteria that name all three."""
+
+    def __init__(self, names: list[tuple[str, WFN]]) -> None:
+        self.names = names
+        self.index: dict[tuple[object, ...], list[tuple[str, WFN]]] = {}
+        for text, w in names:
+            self.index.setdefault(_product_key(w), []).append((text, w))
+
+    def candidates(self, criteria: WFN) -> list[tuple[str, WFN]]:
+        values = (criteria.part, criteria.vendor, criteria.product)
+        if any(v is ANY or (isinstance(v, str) and _has_wildcards(v)) for v in values):
+            return self.names
+        return self.index.get(_product_key(criteria), [])
+
+
+def _has_wildcards(value: str) -> bool:
+    i = 0
+    while i < len(value):
+        if value[i] == "\\":
+            i += 2
+            continue
+        if value[i] in "*?":
+            return True
+        i += 1
+    return False
+
+
+def _product_key(w: WFN) -> tuple[object, ...]:
+    return tuple(v.lower() if isinstance(v, str) else v for v in (w.part, w.vendor, w.product))
+
+
+def _flag(obj: Mapping[str, Any], key: str) -> bool:
+    value = obj.get(key, False)
+    if not isinstance(value, bool):
+        raise ConfigurationError(f"{key} is true or false, not {value!r}")
+    return value
+
+
+def _node(node: Mapping[str, Any], inventory: _Inventory) -> tuple[bool, list[tuple[str, Mapping[str, Any]]]]:
     """Whether a node is satisfied, and the (name, cpeMatch) pairs of its vulnerable matches."""
     matches = node["cpeMatch"]
     operator = node.get("operator", "OR")
@@ -94,12 +134,15 @@ def _node(
     for m in matches:
         if not isinstance(m, Mapping):
             raise ConfigurationError(f"a cpeMatch is an object: {m!r}")
-        names = [text for text, w in inventory if match_criterion(m, w)]
+        criteria = m.get("criteria")
+        if not isinstance(criteria, str):
+            raise ConfigurationError(f"a cpeMatch has a criteria string: {m!r}")
+        names = [text for text, w in inventory.candidates(_parse(criteria)) if match_criterion(m, w)]
         satisfied.append(bool(names))
-        if m.get("vulnerable") is True:
+        if _flag(m, "vulnerable"):
             found += [(n, m) for n in names]
     result = all(satisfied) if operator == "AND" else any(satisfied)
-    if node.get("negate") is True:
+    if _flag(node, "negate"):
         return not result, []
     return result, found
 
@@ -121,22 +164,24 @@ def vulnerable_names(
     "vulnerable": false) are not required: a name is reported if it matches any vulnerable cpeMatch. This is what
     the NVD CVE API answers for a cpeName query (isVulnerable), which knows no platform.
     """
+    if isinstance(inventory, (str, WFN)):
+        raise TypeError("inventory is an iterable of CPE names, not a single name")
     names: list[tuple[str, WFN]] = []
     for item in inventory:
         w = _wfn(item)
         names.append((item if isinstance(item, str) else w.to_fs(), w))
+    available = _Inventory(names)
     result: list[Match] = []
     seen = set()
     for index, configuration in enumerate(_configurations(record)):
         operator = configuration.get("operator", "OR")
         if operator not in ("AND", "OR"):
             raise ConfigurationError(f"a configuration operator is AND or OR, not {operator!r}")
-        evaluated = [_node(node, names) for node in configuration["nodes"]]
+        evaluated = [_node(node, available) for node in configuration["nodes"]]
+        if _flag(configuration, "negate"):
+            continue  # a negated configuration describes what is not affected: it makes no name vulnerable
         if require_platforms:
             applies = all(s for s, _ in evaluated) if operator == "AND" else any(s for s, _ in evaluated)
-            if configuration.get("negate") is True:
-                applies = not applies
-                evaluated = []
             if not applies:
                 continue
         else:

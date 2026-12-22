@@ -12,10 +12,11 @@ The version order here was derived from NVD's own data and is measured
 against it: NVD's CPE Match feed lists, for every match criterion, the
 dictionary names NVD considers matching.
 
-- Agrees with NVD's expansion of its ranged match criteria on 99.91% of
-  131 million (version, criterion) decisions: recall 99.988%, precision 99.65%
-  (most of the remaining difference is one criterion family where NVD's list
-  is incomplete; [details](#how-the-version-order-was-measured)).
+- Measured against NVD's expansion of its ranged match criteria (174,000
+  criteria, 131 million version decisions): recall 99.988% (of the names NVD
+  lists, this library puts 99.988% in range) and precision 99.65% (of the names
+  it puts in range, NVD lists 99.65%); most of the remainder is a gap in
+  NVD's own lists ([details](#how-the-version-order-was-measured)).
 - With `require_platforms=False`, gives the same CVEs as NVD's own API
   (`cpeName` with `isVulnerable`) for the sampled names
   ([details](#comparison-with-nvds-api)).
@@ -77,7 +78,9 @@ True
 - A cpeMatch matches a name if its `criteria` is a superset of the name
   (IR 7696: ANY matches everything, wildcards, case-insensitive) and, if it
   has version bounds, the name's version is inside them. A name whose version
-  is ANY or NA is inside no range.
+  is NA (`-`) is below every version, as in NVD's data (NVD lists
+  `cpe:2.3:a:ntp:ntp:-:*:*:*:*:*:*:*` for `ntp <= 4.2.7p444`); a name whose
+  version is ANY is inside no range.
 - A node with operator OR is satisfied if any of its cpeMatch matches an
   inventory name, with AND if all do; `negate` inverts it.
 - A configuration with operator AND applies if all its nodes are satisfied,
@@ -111,22 +114,24 @@ that runs out first is smaller, even against `0`:
 [`scripts/prepare_feeds.py`](scripts/prepare_feeds.py) and
 [`scripts/precision_dated.py`](scripts/precision_dated.py) take NVD's CPE
 dictionary and CPE Match feeds (JSON 2.0, 2026-12-21). For every match
-criterion with version bounds and a match list (178,284), every dictionary
-name of the same product that the criterion matches apart from the version
-is a candidate; NVD's list says whether it is in the range, and
-`version_key` says whether it is.
+criterion with version bounds and a match list (178,284), every
+non-deprecated dictionary name of the same product that the criterion matches
+apart from the version is a candidate; NVD's list says whether it is in the
+range, and `version_key` says whether it is. (Deprecated names, which NVD
+lists too, are not candidates.)
 
 - 4,316 criteria have no `cpeLastModified`; their lists are partial (one
   lists 84 of 16,561 names of its product), so they are left out.
 - Names created after a criterion's `cpeLastModified` are left out too (NVD
   does add later names: 1.03 million of them are listed).
-- Of the remaining 130.9 million decisions, 99.912% agree: precision 99.65%,
-  recall 99.988% (110,712 names in range that NVD does not list, 3,948 the
-  other way round).
-- 100,078 of the 110,712 are one criterion family: `linux_kernel` up to 3.12
-  lists 1,950 names but not the architecture-specific variants
-  (`target_hw=x86`), although NVD lists 5.4 million architecture- or
-  platform-specific names elsewhere.
+- Of the remaining 131.1 million decisions (99.1 million names out of range
+  on both sides), recall is 99.988% (3,948 names NVD lists that this order
+  puts out of range) and precision 99.65% (110,738 names in range that NVD
+  does not list).
+- About 100,000 of the 110,738 come from 45 architecture-specific Linux
+  kernel names (`target_hw` x86, x64, arm64, arm32) that NVD leaves out of
+  some 2,200 `linux_kernel` criteria, although it lists 5.4 million
+  architecture- or platform-specific names elsewhere.
 - The other differences come from bounds NVD itself compares inconsistently:
   dates as bounds of numeric versions (`2022-11-12`), Cisco versions with
   parentheses (NVD: `7.3(7)n1(1a)` < `7.3.2d1`), `1.9.2.0` against
@@ -138,6 +143,13 @@ is a candidate; NVD's list says whether it is in the range, and
 NVD CVE API which CVEs make a CPE name vulnerable (`cpeName` with
 `isVulnerable`) and compares that with `vulnerable_names(...,
 require_platforms=False)` over all CVE records of the JSON 2.0 feeds.
+
+## Performance
+
+The inventory is indexed by part, vendor and product, so each cpeMatch is
+compared with the inventory names of its product only (criteria with a
+wildcard or ANY vendor or product are compared with all names). A CVE with
+500 cpeMatch against an inventory of 10,000 names takes well under a second.
 
 ## Limitations
 

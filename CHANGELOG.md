@@ -10,3 +10,6 @@ First release.
 - `vulnerable_names`, `is_affected` (with `require_platforms`), `match_criterion`.
 - The version order of NVD's ranges: `compare_versions`, `version_key`,
   `in_range`, `has_range`, measured against NVD's CPE Match feed.
+- Reviewed before release: an NA version is the lowest version (as in NVD's
+  data), an inventory index by product, digit runs of any length, stricter
+  checks of record structure.

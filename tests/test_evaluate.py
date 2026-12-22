@@ -52,10 +52,10 @@ def test_single_node_and_exact_criteria() -> None:
     assert not nvd.is_affected(record, ["cpe:2.3:a:vim:vim:9.1:*:*:*:*:*:*:*"])
     # A name with an ANY version is neither 9.0 nor inside the range.
     assert not nvd.is_affected(record, ["cpe:2.3:a:vim:vim:*:*:*:*:*:*:*:*"])
-    # A name without a version is not inside a range.
-    assert not nvd.match_criterion(
-        record["configurations"][0]["nodes"][0]["cpeMatch"][1], "cpe:2.3:a:vim:vim:-:*:*:*:*:*:*:*"
-    )
+    # NA ("-") is below every version, as in NVD's data; ANY is inside no range.
+    rng = record["configurations"][0]["nodes"][0]["cpeMatch"][1]
+    assert nvd.match_criterion(rng, "cpe:2.3:a:vim:vim:-:*:*:*:*:*:*:*")
+    assert not nvd.match_criterion({**rng, "versionStartIncluding": "1.0"}, "cpe:2.3:a:vim:vim:-:*:*:*:*:*:*:*")
 
 
 def test_node_and_and_negate() -> None:
@@ -81,3 +81,55 @@ def test_errors() -> None:
     with pytest.raises(TypeError):
         nvd.vulnerable_names(RUNNING_ON, [5])  # type: ignore[list-item]
     assert nvd.vulnerable_names({"id": "CVE-0"}, [LOGGING]) == []
+
+
+# Regressions from the pre-release review (2026-12-22).
+def test_na_version_is_lowest() -> None:
+    # CVE-2015-1798: NVD lists cpe:2.3:a:ntp:ntp:-:* for "ntp <= 4.2.7p444".
+    record = {"configurations": [{"nodes": [{"operator": "OR", "cpeMatch": [
+        {"vulnerable": True, "criteria": "cpe:2.3:a:ntp:ntp:*:*:*:*:*:*:*:*",
+         "versionEndIncluding": "4.2.7p444"}]}]}]}  # fmt: skip
+    assert nvd.is_affected(record, ["cpe:2.3:a:ntp:ntp:-:*:*:*:*:*:*:*"])
+
+
+def test_negated_configuration_makes_nothing_vulnerable() -> None:
+    a = "cpe:2.3:a:x:a:1.0:*:*:*:*:*:*:*"
+    record = {"configurations": [{"negate": True, "nodes": [{"operator": "OR", "cpeMatch": [
+        {"vulnerable": True, "criteria": a}]}]}]}  # fmt: skip
+    assert not nvd.is_affected(record, [a]) and not nvd.is_affected(record, [a], require_platforms=False)
+
+
+def test_input_checks() -> None:
+    a = "cpe:2.3:a:x:a:1.0:*:*:*:*:*:*:*"
+    for bad in [
+        {"configurations": [{"nodes": [{"operator": "OR", "cpeMatch": [{"vulnerable": "true", "criteria": a}]}]}]},
+        {"configurations": [{"nodes": [{"operator": "OR", "negate": 1, "cpeMatch": [{"criteria": a}]}]}]},
+        {"resultsPerPage": 1, "vulnerabilities": [{"cve": {}}]},
+    ]:
+        with pytest.raises(ConfigurationError):
+            nvd.vulnerable_names(bad, [a])
+    with pytest.raises(ConfigurationError):
+        nvd.match_criterion(["x"], a)  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        nvd.vulnerable_names({"configurations": []}, a)
+
+
+def test_long_digit_runs() -> None:
+    assert nvd.compare_versions("1" * 5000, "1" * 4999) == 1
+    assert nvd.compare_versions("0001", "1") == 0
+    record = {"configurations": [{"nodes": [{"operator": "OR", "cpeMatch": [
+        {"vulnerable": True, "criteria": "cpe:2.3:a:x:a:*:*:*:*:*:*:*:*",
+         "versionEndExcluding": "9" * 5000}]}]}]}  # fmt: skip
+    assert nvd.is_affected(record, ["cpe:2.3:a:x:a:1.0:*:*:*:*:*:*:*"])
+
+
+def test_large_inventory_is_fast() -> None:
+    import time
+
+    inventory = [f"cpe:2.3:a:vendor{i % 100}:product{i}:1.{i}:*:*:*:*:*:*:*" for i in range(10_000)]
+    matches = [{"vulnerable": True, "criteria": f"cpe:2.3:a:vendor{i % 100}:product{i}:*:*:*:*:*:*:*:*",
+                "versionEndExcluding": f"1.{i + 1}"} for i in range(500)]  # fmt: skip
+    record = {"configurations": [{"nodes": [{"operator": "OR", "cpeMatch": matches}]}]}
+    start = time.perf_counter()
+    assert len(nvd.vulnerable_names(record, inventory)) == 500
+    assert time.perf_counter() - start < 5

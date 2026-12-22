@@ -40,9 +40,14 @@ def work(lines):
         snapshot = m["cpeLastModified"]
         for name, f, created in INDEX.get((crit[2], crit[3], crit[4]), ()):
             v = f[5]
-            if v in ("*", "-") or not other_fields_match(crit, f):
+            if not other_fields_match(crit, f):
                 continue
-            ours, truth = in_range(version_key(v), m, keys), name in listed
+            truth = name in listed
+            if v == "*":  # ANY: inside no range for nvd_applicability; counted apart
+                c["any_version_" + ("listed" if truth else "not_listed")] += 1
+                continue
+            # NA ("-") is the lowest version (version_key("") == ()), as in nvd_applicability.
+            ours = in_range(version_key("" if v == "-" else v), m, keys)
             if created > snapshot:
                 c["newer_" + ("in" if ours else "out") + ("_listed" if truth else "")] += 1
                 continue

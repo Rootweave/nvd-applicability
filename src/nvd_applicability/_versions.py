@@ -14,7 +14,7 @@ from typing import Final
 _TOKEN: Final = re.compile(r"[0-9]+|[a-z]+")
 
 
-def version_key(version: str) -> tuple[tuple[int, int | str], ...]:
+def version_key(version: str) -> tuple[tuple[int, int | str] | tuple[int, int, str], ...]:
     """A sort key: lowercase, without backslashes (CPE quoting) and a leading "v" before a digit; split into runs of
     digits and runs of letters (every other character only separates them); digit runs compare as numbers and
     below letter runs; a version that is a prefix of another is smaller ("4.9" < "4.9.0", "0.9.8" < "0.9.8t")."""
@@ -23,7 +23,9 @@ def version_key(version: str) -> tuple[tuple[int, int | str], ...]:
     v = version.replace("\\", "").lower()
     if len(v) > 1 and v[0] == "v" and v[1].isdigit():
         v = v[1:]
-    return tuple((0, int(t)) if t[0].isdigit() else (1, t) for t in _TOKEN.findall(v))
+    # A digit run compares as a number: by its length without leading zeros, then by its digits (no int(), so
+    # runs of any length work).
+    return tuple((0, len(t.lstrip("0")), t.lstrip("0")) if t[0].isdigit() else (1, t) for t in _TOKEN.findall(v))
 
 
 def compare_versions(a: str, b: str) -> int:
