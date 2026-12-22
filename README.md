@@ -57,6 +57,19 @@ True
 
 ```
 
+Which CVEs of the NVD affect an inventory? Download the yearly feeds from
+[NVD's data feeds](https://nvd.nist.gov/vuln/data-feeds) (JSON 2.0) and scan
+them:
+
+```
+python -m nvd_applicability --inventory inventory.txt nvdcve-2.0-*.json.gz
+```
+
+It prints one tab-separated line per match (CVE id, CPE name, criteria);
+`--ignore-platforms` and `--overlap` select `require_platforms=False` and
+`match="overlap"`. In Python: `scan(read_feed(path), inventory)`. All feeds
+from 2002 to 2026 take about a minute, most of it reading JSON.
+
 ## API
 
 - `vulnerable_names(record, inventory, *, require_platforms=True, match="superset") -> list[Match]`:
@@ -67,6 +80,11 @@ True
   `criteria` and `match_criteria_id` of the vulnerable cpeMatch, and the index
   of the `configuration`.
 - `is_affected(record, inventory, *, require_platforms=True, match="superset") -> bool`.
+- `scan(records, inventory, *, require_platforms=True, match="superset")`:
+  yields `(cve_id, Match)` for many records, with the inventory indexed once;
+  records whose vulnerable criteria name no product of the inventory are
+  skipped. `read_feed(path)` yields the CVE objects of a feed file
+  (`.json` or `.json.gz`) or of a saved API response.
 - `match_criterion(cpe_match, name, *, match="superset") -> bool`: one cpeMatch
   against one name.
 - `compare_versions(a, b) -> -1 | 0 | 1`, `version_key(version)`,

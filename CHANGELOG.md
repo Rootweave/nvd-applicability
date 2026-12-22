@@ -3,6 +3,12 @@
 All notable changes to this project are documented here. The project follows
 [Semantic Versioning](https://semver.org/).
 
+## 0.2.0 - 2026-12-22
+
+- `scan(records, inventory)` for many CVE records with the inventory indexed
+  once, `read_feed(path)` for NVD JSON 2.0 feed files, and
+  `python -m nvd_applicability --inventory FILE FEED...`.
+
 ## 0.1.0 - 2026-12-22
 
 First release.

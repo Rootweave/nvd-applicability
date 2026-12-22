@@ -5,10 +5,11 @@ against NVD's own expansion of its match criteria.
 This project is developed and maintained by an AI coding agent at Rootweave.
 """
 
-from ._evaluate import ConfigurationError, Match, is_affected, match_criterion, vulnerable_names
+from ._evaluate import ConfigurationError, Match, is_affected, match_criterion, scan, vulnerable_names
+from ._feeds import read_feed
 from ._versions import compare_versions, has_range, in_range, version_key
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "ConfigurationError",
@@ -18,6 +19,8 @@ __all__ = [
     "in_range",
     "is_affected",
     "match_criterion",
+    "read_feed",
+    "scan",
     "version_key",
     "vulnerable_names",
 ]

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any, cast
@@ -189,15 +189,28 @@ def vulnerable_names(
     the NVD CVE API answers for a cpeName query (isVulnerable), which knows no platform. match is passed to
     match_criterion: "overlap" with require_platforms=False is what the API answers.
     """
+    _check_match(match)
+    return _vulnerable(record, _inventory(inventory), require_platforms, match)
+
+
+def _check_match(match: str) -> None:
     if match not in ("superset", "overlap"):
         raise ValueError(f"match is 'superset' or 'overlap', not {match!r}")
+
+
+def _inventory(inventory: Iterable[str | WFN]) -> _Inventory:
     if isinstance(inventory, (str, WFN)):
         raise TypeError("inventory is an iterable of CPE names, not a single name")
     names: list[tuple[str, WFN]] = []
     for item in inventory:
         w = _wfn(item)
         names.append((item if isinstance(item, str) else w.to_fs(), w))
-    available = _Inventory(names)
+    return _Inventory(names)
+
+
+def _vulnerable(
+    record: Mapping[str, Any] | Sequence[Mapping[str, Any]], available: _Inventory, require_platforms: bool, match: str
+) -> list[Match]:
     result: list[Match] = []
     seen = set()
     for index, configuration in enumerate(_configurations(record)):
@@ -233,3 +246,56 @@ def is_affected(
 ) -> bool:
     """Whether a CVE record makes any inventory name vulnerable (see vulnerable_names)."""
     return bool(vulnerable_names(record, inventory, require_platforms=require_platforms, match=match))
+
+
+def _plain(value: str) -> str:
+    return value.replace("\\", "").lower()
+
+
+def _criteria_products(record: Mapping[str, Any]) -> set[tuple[str, str, str]] | None:
+    """The (part, vendor, product) of a record's vulnerable criteria, unquoted and lowercased, read from the strings
+    without parsing; None if one has an ANY, NA or wildcard part, vendor or product (then the record is evaluated)."""
+    products: set[tuple[str, str, str]] = set()
+    for configuration in record.get("configurations", []) or []:
+        for node in configuration.get("nodes", []) or []:
+            for m in node.get("cpeMatch", []) or []:
+                if not isinstance(m, Mapping) or m.get("vulnerable") is not True:
+                    continue
+                criteria = m.get("criteria")
+                if not isinstance(criteria, str) or not criteria.startswith("cpe:2.3:"):
+                    return None
+                fields = criteria[8:].split(":", 3)  # part, vendor and product have no quoted colons in practice
+                if len(fields) < 4 or any(
+                    f in ("*", "-") or "?" in f or "*" in f.replace("\\*", "") for f in fields[:3]
+                ):
+                    return None
+                products.add((_plain(fields[0]), _plain(fields[1]), _plain(fields[2])))
+    return products
+
+
+def scan(
+    records: Iterable[Mapping[str, Any]],
+    inventory: Iterable[str | WFN],
+    *,
+    require_platforms: bool = True,
+    match: str = "superset",
+) -> Iterator[tuple[str, Match]]:
+    """For many CVE records (an NVD feed's "vulnerabilities" items or CVE objects), yields (CVE id, Match) for each
+    inventory name a record makes vulnerable, as vulnerable_names does. The inventory is indexed once, and records
+    whose vulnerable criteria name no product of the inventory are skipped without being evaluated."""
+    _check_match(match)
+    available = _inventory(inventory)
+    products = {
+        (_plain(p), _plain(v), _plain(r))
+        for p, v, r in available.index
+        if isinstance(p, str) and isinstance(v, str) and isinstance(r, str)
+    }
+    for record in records:
+        if not isinstance(record, Mapping):
+            raise ConfigurationError(f"a CVE record is an object: {record!r}")
+        cve = record["cve"] if isinstance(record.get("cve"), Mapping) else record
+        wanted = _criteria_products(cve)
+        if wanted is not None and not available.unspecific and not (wanted & products):
+            continue
+        for found in _vulnerable(cve, available, require_platforms, match):
+            yield str(cve.get("id", "")), found
