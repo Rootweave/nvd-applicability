@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+dist/
+build/
+.hypothesis/
+.pytest_cache/
+.coverage
+coverage*.json
+htmlcov/
+target/
+node_modules/
